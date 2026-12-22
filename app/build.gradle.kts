@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.meiyongai.phi"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "2.0.0"
+        versionCode = 5
+        versionName = "2.0.1"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
             cmake { arguments += "-DANDROID_STL=c++_static" }
@@ -79,6 +79,5 @@ android {
 
 dependencies {
     compileOnly(libs.libxposed.api)
-    compileOnly(libs.libxposed.service)
     implementation(libs.androidx.core.ktx)
 }

@@ -20,6 +20,12 @@ LevelInformation.Update 仅在加载完成、将要显示演奏场景时保留�
 
 ## 验证记录
 
+2026-12-22，Phigros 4.2.0 / versionCode 163，arm64-v8a，用户当前手机：
+
+- 离线对比 `global-metadata.dat`（v31，`0xfab11baf`）：总类数保持 12,354；模块依赖的 15 个类字段名、方法名、参数个数、参数名及 flags 全部未变（仅 `IdBuilder`、`LevelOverControl`、`LevelStartInfo`、`SongsItem` 新增结算背景图相关字段/方法）。
+- 真机运行时全部 10 个原生方法绑定成功（`运行时绑定就绪 · 10 个方法`）。
+- 用户实测确认各项功能仍可正常运作。
+
 2026-10-27，Phigros 4.0.1.2 / versionCode 160，arm64-v8a，用户当前手机：
 
 - 全部 10 个原生方法绑定成功。

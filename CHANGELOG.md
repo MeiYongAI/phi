@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.1 — 2026-12-22
+
+- 移除 `AndroidManifest.xml` 中未使用的 `io.github.libxposed.service.XposedProvider` 声明，以及 `app/build.gradle.kts` 中多余的 `compileOnly(libs.libxposed.service)` 依赖和 `libs.versions.toml` 中未使用的 `jna` 项。
+- 修复模块进程启动时因缺少 `XposedProvider` 类触发 `ClassNotFoundException`、导致弹出“phi 屡次停止运行”的问题（#2 / #3）。
+- 核对并实测兼容 Phigros 4.2.0（versionCode 163，arm64-v8a），全部 10 个原生方法运行时绑定正常，无需修改游戏绑定代码。
+
 ## 2.0.0 — 2026-10-27
 
 - 使用 C++ 原生核心和 LSPosed Native Hook API 替代固定 RVA、ARM64 指令补丁与 JNA。

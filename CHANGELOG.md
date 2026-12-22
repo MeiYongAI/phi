@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0 — 2026-12-22
+
+- 重排悬浮控制面板为「实时功能 / 批量成绩 / 存档工具」三个分区，主体改用可滚动容器，适配横屏小高度屏幕。
+- 新增**批量成绩调整**：支持按任意难度组合（EZ / HD / IN / AT / 其他 / 全部）批量写入 φ / 蓝V / V / S / A / B / C / F / 清零，并自动调用 `UpdateRankingScore()` 刷新 RKS。
+- 新增**收集品 100%**：通过游戏原生接口解锁 `originalCollectionItems`、`avatars` 与 `IllustrationInfo`（按快照遍历避免列表在 `Get()` 中缩短触发越界）。
+- 一次性存档操作通过 `Canvas.SendWillRenderCanvases` 在 Unity 主线程执行，并增加二次确认弹窗与结果 Toast。
+
 ## 2.0.1 — 2026-12-22
 
 - 移除 `AndroidManifest.xml` 中未使用的 `io.github.libxposed.service.XposedProvider` 声明，以及 `app/build.gradle.kts` 中多余的 `compileOnly(libs.libxposed.service)` 依赖和 `libs.versions.toml` 中未使用的 `jna` 项。

@@ -18,9 +18,20 @@ LevelInformation.Update 仅在加载完成、将要显示演奏场景时保留�
 
 零元购 Hook MoneyControl.SpendMoney 和 SongSelectorItem..ctor，仅将原本具有价格的项目设为零 MB。功能关闭时调用原方法。
 
+一次性存档工具 Hook `UnityEngine.Canvas.SendWillRenderCanvases`，仅在收到请求时于 Unity 主线程执行一次（空闲时仅一次原子读）：
+
+- 收集品 100%：快照遍历 `GetCollectionControl.originalCollectionItems`（为空时回退到 `collectionItems`）与 `avatars`，并对 `SongBase.get_AllSongsBypassLimitedAndOthers()` 中的每首曲目构造 `IllustrationInfo`，调用 `GetableItem.Get()`，最后调用 `EvaluateStateUnlocks()` 与 `ReloadCollectionItems()`。
+- 批量成绩调整：遍历 `SongBase.get_AllSongsBypassLimitedAndOthers()`，按难度掩码筛选 `SongsItem.levels` 后构造 `LevelRecord` 并调用 `GameInformation.SetSongRecord` 与 `UpdateRankingScore()`。
+
 ## 验证记录
 
-2026-12-22，Phigros 4.2.0 / versionCode 163，arm64-v8a，用户当前手机：
+2026-12-22，Phigros 4.2.0 / versionCode 163，arm64-v8a，用户当前手机（v2.1.0）：
+
+- 全部 11 个原生方法绑定成功（`运行时绑定就绪 · 11 个方法`）。
+- 收集品解锁零报错执行：`orig=503 avatars=4(剩余) illus=332 total=839`（此前已解锁 70 个头像）；界面约 99%。
+- 批量成绩调整与重排后的悬浮控制面板经用户实测确认正常。
+
+2026-12-22，Phigros 4.2.0 / versionCode 163，arm64-v8a，用户当前手机（v2.0.1）：
 
 - 离线对比 `global-metadata.dat`（v31，`0xfab11baf`）：总类数保持 12,354；模块依赖的 15 个类字段名、方法名、参数个数、参数名及 flags 全部未变（仅 `IdBuilder`、`LevelOverControl`、`LevelStartInfo`、`SongsItem` 新增结算背景图相关字段/方法）。
 - 真机运行时全部 10 个原生方法绑定成功（`运行时绑定就绪 · 10 个方法`）。

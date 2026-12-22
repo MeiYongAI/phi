@@ -26,7 +26,7 @@ int initializeGame(const char* domain) {
     const int result = originalInit(domain);
     try {
         game::bind(hookFunction);
-        setStatus("运行时绑定就绪 · 10 个方法");
+        setStatus("运行时绑定就绪 · 11 个方法");
     } catch (const std::exception& e) {
         setStatus(std::string("绑定失败：") + e.what(), ANDROID_LOG_ERROR);
     }
@@ -68,4 +68,36 @@ Java_io_github_meiyongai_phi_nativebridge_NativeGame_setFeature(JNIEnv*, jobject
 extern "C" JNIEXPORT jboolean JNICALL
 Java_io_github_meiyongai_phi_nativebridge_NativeGame_getFeature(JNIEnv*, jobject, jint feature) {
     return (game::features.load(std::memory_order_relaxed) & static_cast<uint32_t>(feature)) != 0;
+}
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_meiyongai_phi_nativebridge_NativeGame_requestAction(JNIEnv*, jobject, jint action) {
+    if (!game::ready.load(std::memory_order_acquire)) {
+        game::lastActionStatus.store(-3, std::memory_order_release);
+        return;
+    }
+    game::lastActionStatus.store(0, std::memory_order_release);
+    game::pendingAction.store(static_cast<uint32_t>(action), std::memory_order_release);
+    __android_log_print(ANDROID_LOG_INFO, "Phi-Native", "action %d requested", action);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_meiyongai_phi_nativebridge_NativeGame_requestSetScores(
+        JNIEnv*, jobject, jint diffMask, jint score, jfloat acc, jint fc) {
+    if (!game::ready.load(std::memory_order_acquire)) {
+        game::lastActionStatus.store(-3, std::memory_order_release);
+        return;
+    }
+    game::pendingScoreRequest = {
+        static_cast<uint32_t>(diffMask),
+        static_cast<int32_t>(score),
+        static_cast<float>(acc),
+        static_cast<int32_t>(fc)
+    };
+    game::lastActionStatus.store(0, std::memory_order_release);
+    game::pendingAction.store(game::SetScores, std::memory_order_release);
+    __android_log_print(ANDROID_LOG_INFO, "Phi-Native",
+        "setScores requested: mask=0x%x score=%d acc=%.2f fc=%d", diffMask, score, acc, fc);
+}
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_meiyongai_phi_nativebridge_NativeGame_pollActionStatus(JNIEnv*, jobject) {
+    return game::lastActionStatus.load(std::memory_order_acquire);
 }

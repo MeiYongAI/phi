@@ -4,11 +4,15 @@
 #include <array>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 namespace game {
 using namespace il2cpp;
 std::atomic<uint32_t> features{0};
 std::atomic<bool> ready{false};
+std::atomic<uint32_t> pendingAction{0};
+ScoreRequest pendingScoreRequest{DiffAll, 1000000, 100.0f, 1};
+std::atomic<int32_t> lastActionStatus{0};
 namespace {
 bool enabled(Feature feature) {
     return ready.load(std::memory_order_acquire) && (features.load(std::memory_order_relaxed) & feature);
@@ -173,6 +177,182 @@ void constructItem(Object* self, Object* song, int unlockType, Object* unlockInf
         itemPrice.setObject(self, moneyForMB(0));
 }
 
+// One-shot main-thread actions: Unlock all collections & clear all songs/difficulties
+Field infoCollectionControl, infoSongs;
+Field colOriginalItems, colItems, colAvatars;
+Call<void(Object*, const Method*)> getableGet;
+Call<void(Object*, const Method*)> colReload, colEvaluate;
+Call<Object*(Object*, const Method*)> songBaseGetAll;
+Class* illustrationInfoClass;
+Call<void(Object*, const Method*)> illustrationInfoCtor;
+Field illustrationKeyField;
+Field songIdField, songKeyField, songLevelsField;
+Class* levelRecordClass;
+Call<void(Object*, const Method*)> levelRecordCtor;
+Field recScore, recAcc, recCombo;
+Call<void(Object*, Object*, Object*, Object*, const Method*)> setSongRecord;
+Call<void(Object*, const Method*)> updateRankingScore;
+Call<void(const Method*)> willRenderCanvases;
+void (*originalWillRenderCanvases)(const Method*);
+
+template<class Fn>
+int32_t forEachObject(Object* container, Fn&& fn) {
+    if (!container) return 0;
+    std::vector<Object*> snapshot;
+    auto* cls = objectClass(container);
+    const char* name = className(cls);
+    // Snapshot elements first so mutations inside callbacks (e.g. Get() removing
+    // unlocked items from a List<T>) never shift indices or throw out-of-range.
+    if (name && std::strchr(name, '[')) {
+        const uint32_t len = arrayLength(container);
+        snapshot.reserve(len);
+        for (uint32_t i = 0; i < len; ++i) snapshot.push_back(arrayObjectAt(container, i));
+    } else {
+        const auto* countMethod = methodByName(cls, "get_Count", 0, false);
+        const auto* itemMethod = methodByName(cls, "get_Item", 1, false);
+        auto getCount = reinterpret_cast<int32_t(*)(Object*, const Method*)>(entryPoint(countMethod));
+        auto getItem = reinterpret_cast<Object*(*)(Object*, int32_t, const Method*)>(entryPoint(itemMethod));
+        const int32_t count = getCount(container, countMethod);
+        snapshot.reserve(count > 0 ? static_cast<size_t>(count) : 0);
+        for (int32_t i = 0; i < count; ++i) snapshot.push_back(getItem(container, i, itemMethod));
+    }
+    for (Object* item : snapshot) fn(item);
+    return static_cast<int32_t>(snapshot.size());
+}
+
+int32_t runUnlockCollections() {
+    auto* main = mainInformation();
+    if (!main) {
+        __android_log_print(ANDROID_LOG_ERROR, "Phi-Native", "UnlockCollections: GameInformation.main is null");
+        return -1;
+    }
+    auto* col = infoCollectionControl.get<Object*>(main);
+    if (!col) {
+        __android_log_print(ANDROID_LOG_ERROR, "Phi-Native", "UnlockCollections: getCollectionControl is null");
+        return -2;
+    }
+    auto* origList = colOriginalItems.get<Object*>(col);
+    auto* curList = colItems.get<Object*>(col);
+    auto* avatars = colAvatars.get<Object*>(col);
+    int32_t count = 0;
+    auto unlockItem = [&](Object* item) {
+        if (!item) return;
+        getableGet(item);
+        ++count;
+    };
+    const int32_t origCount = forEachObject(origList, unlockItem);
+    const int32_t curCount = (origCount == 0) ? forEachObject(curList, unlockItem) : 0;
+    const int32_t avatarCount = forEachObject(avatars, unlockItem);
+
+    // Unlock song illustrations via IllustrationInfo (inherits GetableItem)
+    int32_t illusCount = 0;
+    auto* songBase = infoSongs.get<Object*>(main);
+    if (songBase) {
+        auto* allSongs = songBaseGetAll(songBase);
+        forEachObject(allSongs, [&](Object* song) {
+            if (!song) return;
+            auto* key = songKeyField.get<Object*>(song);
+            if (!key || stringLength(key) <= 0) return;
+            auto* illus = newObject(illustrationInfoClass);
+            if (!illus) return;
+            illustrationInfoCtor(illus);
+            illustrationKeyField.setObject(illus, key);
+            getableGet(illus);
+            ++illusCount;
+            ++count;
+        });
+    }
+
+    colEvaluate(col);
+    colReload(col);
+    __android_log_print(ANDROID_LOG_INFO, "Phi-Native",
+        "UnlockCollections done: orig=%d curFallback=%d avatars=%d illus=%d total=%d",
+        origCount, curCount, avatarCount, illusCount, count);
+    return count;
+}
+
+static char asciiUpper(uint16_t ch) {
+    if (ch >= 'a' && ch <= 'z') return static_cast<char>(ch - 'a' + 'A');
+    return ch < 128 ? static_cast<char>(ch) : '?';
+}
+
+static uint32_t classifyDifficulty(Object* levelStr) {
+    const int32_t len = stringLength(levelStr);
+    const uint16_t* chars = stringChars(levelStr);
+    if (!chars || len <= 0) return 0;
+    if (len == 2) {
+        const char a = asciiUpper(chars[0]);
+        const char b = asciiUpper(chars[1]);
+        if (a == 'E' && b == 'Z') return DiffEZ;
+        if (a == 'H' && b == 'D') return DiffHD;
+        if (a == 'I' && b == 'N') return DiffIN;
+        if (a == 'A' && b == 'T') return DiffAT;
+    }
+    return DiffOther;
+}
+
+int32_t runSetScores(const ScoreRequest& req) {
+    auto* main = mainInformation();
+    if (!main) {
+        __android_log_print(ANDROID_LOG_ERROR, "Phi-Native", "SetScores: GameInformation.main is null");
+        return -1;
+    }
+    auto* songBase = infoSongs.get<Object*>(main);
+    if (!songBase) {
+        __android_log_print(ANDROID_LOG_ERROR, "Phi-Native", "SetScores: GameInformation.song is null");
+        return -2;
+    }
+    auto* songs = songBaseGetAll(songBase);
+    if (!songs) {
+        __android_log_print(ANDROID_LOG_ERROR, "Phi-Native", "SetScores: AllSongs is null");
+        return -3;
+    }
+    int32_t songCount = 0;
+    int32_t chartCount = 0;
+    forEachObject(songs, [&](Object* song) {
+        if (!song) return;
+        auto* id = songIdField.get<Object*>(song);
+        auto* levels = songLevelsField.get<Object*>(song);
+        if (!id || stringLength(id) <= 0 || !levels) return;
+        ++songCount;
+        forEachObject(levels, [&](Object* level) {
+            if (!level || stringLength(level) <= 0) return;
+            const uint32_t diffBit = classifyDifficulty(level);
+            if ((diffBit & req.diffMask) == 0) return;
+            auto* rec = newObject(levelRecordClass);
+            if (!rec) return;
+            levelRecordCtor(rec);
+            recScore.set<int32_t>(rec, req.score);
+            recAcc.set<float>(rec, req.acc);
+            recCombo.set<int32_t>(rec, req.fc);
+            setSongRecord(main, id, level, rec);
+            ++chartCount;
+        });
+    });
+    updateRankingScore(main);
+    __android_log_print(ANDROID_LOG_INFO, "Phi-Native",
+        "SetScores done: mask=0x%x score=%d acc=%.2f fc=%d songs=%d charts=%d",
+        req.diffMask, req.score, req.acc, req.fc, songCount, chartCount);
+    return chartCount;
+}
+
+void onWillRenderCanvases(const Method* method) {
+    const uint32_t action = pendingAction.exchange(None, std::memory_order_acq_rel);
+    if (action != None) {
+        __android_log_print(ANDROID_LOG_INFO, "Phi-Native", "Action %u starting on main thread", action);
+        int32_t result = -99;
+        try {
+            if (action == UnlockCollections) result = runUnlockCollections();
+            else if (action == SetScores) result = runSetScores(pendingScoreRequest);
+        } catch (const std::exception& e) {
+            __android_log_print(ANDROID_LOG_ERROR, "Phi-Native", "Action %u failed: %s", action, e.what());
+            result = -10;
+        }
+        lastActionStatus.store(result, std::memory_order_release);
+    }
+    originalWillRenderCanvases(method);
+}
+
 template<class Signature> void install(HookFunction hook, const char* name,
         const Call<Signature>& method, Signature* replacement, Signature*& original) {
     const int error = hook(reinterpret_cast<void*>(method.function),
@@ -240,6 +420,39 @@ void bind(HookFunction hook) {
     itemPrice = field(item, "price", "Money");
     moneyForMB.bind(gameClass("Money"), "ForMB", "Money", {"System.Int32"}, true);
 
+    // One-shot action bindings: UnlockAllCollections & ClearAllSongs
+    infoCollectionControl = field(information, "getCollectionControl", "GetCollectionControl");
+    infoSongs = fieldAny(information, "song");
+    auto colClass = gameClass("GetCollectionControl");
+    colOriginalItems = fieldAny(colClass, "originalCollectionItems");
+    colItems = fieldAny(colClass, "collectionItems");
+    colAvatars = fieldAny(colClass, "avatars");
+    colReload.bind(colClass, "ReloadCollectionItems", "System.Void", {});
+    colEvaluate.bind(colClass, "EvaluateStateUnlocks", "System.Void", {});
+    getableGet.bind(gameClass("GetableItem"), "Get", "System.Void", {});
+
+    auto songBaseClass = gameClass("SongBase");
+    songBaseGetAll.bind(songBaseClass, "get_AllSongsBypassLimitedAndOthers",
+        "System.Collections.Generic.List<SongsItem>", {});
+    illustrationInfoClass = gameClass("IllustrationInfo");
+    illustrationInfoCtor.bind(illustrationInfoClass, ".ctor", "System.Void", {});
+    illustrationKeyField = field(illustrationInfoClass, "key", "System.String");
+    auto songClass = gameClass("SongsItem");
+    songIdField = field(songClass, "songsId", "System.String");
+    songKeyField = field(songClass, "songsKey", "System.String");
+    songLevelsField = field(songClass, "levels", "System.String[]");
+    levelRecordClass = gameClass("LevelRecord");
+    levelRecordCtor.bind(levelRecordClass, ".ctor", "System.Void", {});
+    recScore = field(levelRecordClass, "s", "System.Int32");
+    recAcc = field(levelRecordClass, "a", "System.Single");
+    recCombo = field(levelRecordClass, "c", "System.Int32");
+    setSongRecord.bind(information, "SetSongRecord", "System.Void",
+        {"System.String", "System.String", "LevelRecord"});
+    updateRankingScore.bind(information, "UpdateRankingScore", "System.Void", {});
+
+    willRenderCanvases.bind(klass("UnityEngine.UIModule.dll", "UnityEngine", "Canvas"),
+        "SendWillRenderCanvases", "System.Void", {}, true);
+
     // Bind the complete contract before modifying any method entry point.
     install(hook, "ClickControl.Judge", click.judge, clickJudge, click.original);
     install(hook, "DragControl.Judge", drag.judge, dragJudge, drag.original);
@@ -251,6 +464,7 @@ void bind(HookFunction hook) {
     install(hook, "ScoreControl.GetLevelResultInfo", result, levelResult, originalResult);
     install(hook, "MoneyControl.SpendMoney", spend, spendMoney, originalSpend);
     install(hook, "SongSelectorItem..ctor", itemConstructor, constructItem, originalItemConstructor);
+    install(hook, "Canvas.SendWillRenderCanvases", willRenderCanvases, onWillRenderCanvases, originalWillRenderCanvases);
     ready.store(true, std::memory_order_release);
 }
 } // namespace game

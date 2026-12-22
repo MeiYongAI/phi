@@ -91,7 +91,8 @@ class FloatWindowManager(private val activity: Activity) {
             visibility = View.GONE
         }
         panelView = FloatPanelView(activity, this)
-        val panelContentParams = FrameLayout.LayoutParams(dpToPx(280), FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+        val maxPanelHeight = (activity.resources.displayMetrics.heightPixels * 0.86f).toInt()
+        val panelContentParams = FrameLayout.LayoutParams(dpToPx(320), FrameLayout.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.CENTER
         }
         panelContainer.addView(panelView, panelContentParams)
@@ -103,8 +104,8 @@ class FloatWindowManager(private val activity: Activity) {
             format = PixelFormat.TRANSLUCENT
             flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
             gravity = Gravity.CENTER
-            width = dpToPx(300)
-            height = WindowManager.LayoutParams.WRAP_CONTENT
+            width = dpToPx(340)
+            height = maxPanelHeight.coerceAtMost(dpToPx(520))
         }
 
         if (isSecureEnabled) {
